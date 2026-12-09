@@ -43,13 +43,16 @@ do
 	src="$HERE/$p"
 	[ -f "$src" ] || { echo "   跳过(缺失) $p"; continue; }
 
-	if patch -p1 -d "$OPENWRT" --dry-run --silent < "$src" 2>/dev/null; then
-		patch -p1 -d "$OPENWRT" --silent < "$src"
-		echo "   已应用 $p"
-	elif patch -p1 -R -d "$OPENWRT" --dry-run --silent < "$src" 2>/dev/null; then
+	# 先判断"是否已经打过了"（反向 dry-run 成功 = 已应用），
+	# 用 -f/-t 避免 patch 在交互式提问上卡住（CI 里会 hang）
+	if patch -p1 -d "$OPENWRT" -R --dry-run --silent -f -t < "$src" >/dev/null 2>&1; then
 		echo "   已存在，跳过 $p"
+	elif patch -p1 -d "$OPENWRT" --dry-run --silent -f -t < "$src" >/dev/null 2>&1; then
+		patch -p1 -d "$OPENWRT" --silent -f -t < "$src"
+		echo "   已应用 $p"
 	else
-		echo "   警告: $p 无法干净应用，请手动检查" >&2
+		echo "   警告: $p 无法干净应用（上游可能改了上下文）" >&2
+		exit 1
 	fi
 done
 

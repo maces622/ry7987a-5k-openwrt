@@ -97,7 +97,8 @@ Input file name: factory.itb
 │   ├── 04-wifi-mt7991av.md    ★ mt76 驱动踩坑全过程与结论
 │   ├── 05-5g-modem.md         5G 模块 / QModem / APN 竞态
 │   ├── 06-leds.md             LED 实测结论
-│   └── 07-bypass-router.md    当 5G CPE + 旁路由用
+│   ├── 07-bypass-router.md    当 5G CPE + 旁路由用
+│   └── 08-faq.md              ★ 故障速查（症状→原因→解决）
 ├── target/                    按 OpenWrt 源码树路径组织，可直接拷贝
 │   └── linux/mediatek/
 │       ├── dts/mt7987a-ry7987a-5k.dts
@@ -170,6 +171,21 @@ modem_dial:at port response unexpected      ← 无限循环
 ```
 
 所以 `qmodem-apn` 脚本写完 APN 后会**主动重启一次 qmodem_network**。详见 [docs/05-5g-modem.md](docs/05-5g-modem.md)。
+
+## 持续验证
+
+`.github/workflows/verify.yml` 会在每次 push / PR / **每周一**自动跑：
+
+1. 浅克隆当前的 OpenWrt `main`
+2. 跑 `scripts/apply.sh` —— **补丁还能不能干净应用**
+3. `scripts/check-dts.py` —— **设备树里的 `&label` 引用是否还都解析得到**
+4. 检查板级包的文件是否齐全、shell 脚本语法是否正确
+
+不编译固件（那需要 25 GB 磁盘和 2 小时，GitHub runner 装不下），
+但足以在上游改动导致补丁失效时第一时间报警。
+
+如果 CI 变红，通常意味着 OpenWrt 主干改了 `filogic.mk` 附近的内容，
+需要重新生成 `target/linux/mediatek/image/filogic.mk.patch`。
 
 ## 可复现性验证
 

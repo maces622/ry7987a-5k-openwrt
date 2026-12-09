@@ -1,0 +1,117 @@
+name: verify
+
+# 验证本仓库的板级支持是否还能干净地应用到 OpenWrt 主干。
+#
+# 这个 workflow 不编译固件（那需要 25 GB 磁盘和 2 小时，GitHub 的 runner 装不下），
+# 只做三件几十秒内能完成、但能抓住绝大多数 breakage 的检查：
+#
+#   1. 补丁能否干净应用到当前的 openwrt main（上游改动会让补丁上下文失效）
+#   2. 设备树里的 include 和 &label 引用是否都还能解析（上游改名/删除节点）
+#   3. 所有 shell 脚本语法是否正确
+#
+# 每周一会自动跑一次 —— 如果哪天变红了，就说明 OpenWrt 主干变了，
+# 需要更新补丁上下文或设备树。
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # 每周一 03:00 UTC
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+jobs:
+  apply-and-check:
+    name: 补丁可应用 + 设备树引用完整
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: 检出本仓库
+        uses: actions/checkout@v4
+
+      - name: 检出 OpenWrt 主干
+        run: |
+          set -e
+          git clone --depth 1 --single-branch --branch main \
+            https://github.com/openwrt/openwrt.git "$RUNNER_TEMP/openwrt"
+          cd "$RUNNER_TEMP/openwrt"
+          echo "OpenWrt commit: $(git rev-parse --short HEAD)"
+          echo "OpenWrt date  : $(git log -1 --format=%ad --date=short)"
+
+      - name: 应用板级支持
+        id: apply
+        run: |
+          set -e
+          ./scripts/apply.sh "$RUNNER_TEMP/openwrt"
+
+      - name: 检查设备定义已写入
+        run: |
+          set -e
+          MK="$RUNNER_TEMP/openwrt/target/linux/mediatek/image/filogic.mk"
+          grep -q 'Device/mediatek_mt7987a_ry7987a_5k' "$MK" \
+            || { echo "::error::filogic.mk 里没有设备定义"; exit 1; }
+          grep -q 'kmod-mt7992-23-firmware' "$MK" \
+            || { echo "::error::DEVICE_PACKAGES 缺少 kmod-mt7992-23-firmware"; exit 1; }
+          grep -q 'phytool https-dns-proxy' "$MK" \
+            || { echo "::error::DEVICE_PACKAGES 缺少 phytool / https-dns-proxy"; exit 1; }
+
+          NET="$RUNNER_TEMP/openwrt/target/linux/mediatek/filogic/base-files/etc/board.d/02_network"
+          grep -q 'mediatek,mt7987a-spim-snand-evb-usb3' "$NET" \
+            || { echo "::error::02_network 里没有本板的网络配置"; exit 1; }
+
+          DTS="$RUNNER_TEMP/openwrt/target/linux/mediatek/dts/mt7987a-ry7987a-5k.dts"
+          test -f "$DTS" || { echo "::error::设备树没有拷进去"; exit 1; }
+
+          PATCH="$RUNNER_TEMP/openwrt/target/linux/mediatek/patches-6.18/967-pcie-mediatek-gen3-add-wifi-reset-deassert-delay.patch"
+          test -f "$PATCH" || { echo "::error::967 号内核补丁没有拷进去"; exit 1; }
+
+          echo "全部存在"
+
+      - name: 检查设备树引用与语法
+        run: |
+          set -e
+          python3 scripts/check-dts.py \
+            "$RUNNER_TEMP/openwrt/target/linux/mediatek/dts/mt7987a-ry7987a-5k.dts" \
+            "$RUNNER_TEMP/openwrt/target/linux/mediatek/dts"
+
+      - name: 检查 shell 脚本语法
+        run: |
+          set -e
+          fail=0
+          for f in package/ry7987a-5k/files/*.init \
+                   package/ry7987a-5k/files/5*-ry7987a* \
+                   scripts/*.sh; do
+            [ -f "$f" ] || continue
+            if sh -n "$f"; then
+              echo "ok   $f"
+            else
+              echo "::error::语法错误 $f"
+              fail=1
+            fi
+          done
+          exit $fail
+
+      - name: 检查板级包 Makefile 里的安装项
+        run: |
+          set -e
+          MK=package/ry7987a-5k/Makefile
+          for f in 50-ry7987a 51-ry7987a-leds 52-ry7987a-doh \
+                   qmodem-apn.init disable-port-leds.init README.board; do
+            test -f "package/ry7987a-5k/files/$f" \
+              || { echo "::error::缺少 files/$f"; exit 1; }
+            grep -q "$f" "$MK" \
+              || { echo "::error::Makefile 没有安装 $f"; exit 1; }
+          done
+          echo "板级包完整"
+
+      - name: 汇总
+        if: always()
+        run: |
+          echo "### 验证结果" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| 项 | 结果 |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| 补丁应用 | ${{ steps.apply.outcome }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| OpenWrt 主干 | \`$(cd "$RUNNER_TEMP/openwrt" && git rev-parse --short HEAD)\` |" >> "$GITHUB_STEP_SUMMARY"
