@@ -59,7 +59,7 @@ sudo apt install -y build-essential clang flex bison g++ gawk \
 git clone https://github.com/openwrt/openwrt.git
 cd openwrt && git checkout 899e928
 
-git clone <本仓库> ~/ry7987a-5k-openwrt
+git clone https://github.com/maces622/ry7987a-5k-openwrt ~/ry7987a-5k-openwrt
 ~/ry7987a-5k-openwrt/scripts/build.sh "$PWD"
 ```
 
