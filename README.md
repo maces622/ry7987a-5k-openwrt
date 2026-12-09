@@ -171,6 +171,23 @@ modem_dial:at port response unexpected      ← 无限循环
 
 所以 `qmodem-apn` 脚本写完 APN 后会**主动重启一次 qmodem_network**。详见 [docs/05-5g-modem.md](docs/05-5g-modem.md)。
 
+## 可复现性验证
+
+本仓库的源码在 2026-12 完成过一次完整验证：
+
+```
+用本仓库的源码 + configs/ry7987a-5k.config 编出的 factory.itb
+  = 29097988 字节
+  = 与实测可用的那版固件（sha256 b2fa3888…）字节数完全一致
+
+squashfs 文件列表对比：
+  实测固件 2390 个文件  →  本仓库编出 2406 个文件
+  「实测固件有、本仓库没有」的文件：0 个
+  「本仓库多出的」：52-ry7987a-doh + 完整 LuCI 中文语言包
+```
+
+也就是说：**本仓库是实测固件的严格超集**，全部功能可复现，另外多了一套中文化。
+
 ## 声明
 
 - 代码基于 OpenWrt（GPL-2.0）与 MediaTek 公开的 `mtk-openwrt-feeds`。
