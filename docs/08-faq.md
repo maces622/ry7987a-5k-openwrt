@@ -174,6 +174,13 @@ uci set https-dns-proxy.@https-dns-proxy[1].resolver_url='https://doh.pub/dns-qu
 uci commit https-dns-proxy && /etc/init.d/https-dns-proxy restart
 ```
 
+### C7. 旁路由的 fake-ip 不生效
+
+**原因**：`https-dns-proxy` 的 `force_dns='1'` 劫持了局域网所有 53 端口流量
+**解决**：`uci set https-dns-proxy.config.force_dns='0'`
+
+---
+
 ### C8. 打开墙外网站"起速慢"，要等 5 秒左右
 
 **症状**：通过旁路由访问被墙的网站，点开要愣 5 秒才开始加载；但访问国内网站很快。
@@ -251,13 +258,6 @@ dns:
 因为代理走隧道时发的是**域名**、由出口节点自己解析，本地 DNS 只用于规则匹配。
 
 真正会踩坑的场景：某个被污染的域名恰好被规则判成 **DIRECT（直连）**，才会连到假 IP。
-
-### C7. 旁路由的 fake-ip 不生效
-
-**原因**：`https-dns-proxy` 的 `force_dns='1'` 劫持了局域网所有 53 端口流量
-**解决**：`uci set https-dns-proxy.config.force_dns='0'`
-
----
 
 ## D. 刷机
 
