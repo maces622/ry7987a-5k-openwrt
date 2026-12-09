@@ -1,0 +1,33 @@
+#!/bin/sh
+#
+# RY7987A-5K default LED policy:
+#   - blue:wlan2g / blue:wlan5g (SoC GPIO43/44) : off
+#   - mt76-phy0 (Wi-Fi chip WLED)               : off
+#   - MT7531 LAN0..LAN4 panel LEDs              : off (via /etc/init.d/disable-port-leds)
+#
+# NOTE: the SoM "PWR" LED is handled separately.  The test firmware restores
+# the vendor pwm-leds node so leds-pwm binds and exposes "blue:pwr"; it is
+# intentionally NOT touched here so it can be verified by hand after boot.
+#
+
+set_led_off() {
+	local cfg="$1" sysfs="$2" label="$3"
+	[ -e "/sys/class/leds/$sysfs" ] || return 0
+	uci -q delete "system.$cfg"
+	uci set "system.$cfg=led"
+	uci set "system.$cfg.name=$label"
+	uci set "system.$cfg.sysfs=$sysfs"
+	uci set "system.$cfg.trigger=none"
+	uci set "system.$cfg.default=0"
+}
+
+set_led_off led_wlan2g blue:wlan2g WLAN2G
+set_led_off led_wlan5g blue:wlan5g WLAN5G
+set_led_off led_wifi   mt76-phy0   WIFI
+
+uci -q commit system
+
+# enable the MT7531 port-LED killer service installed by this package
+[ -x /etc/init.d/disable-port-leds ] && /etc/init.d/disable-port-leds enable
+
+exit 0

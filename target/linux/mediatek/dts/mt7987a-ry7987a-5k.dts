@@ -1,0 +1,382 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+/*
+ * RY7987A-5K - MT7987AV + MT7991AV + MT7976CN + MT7531AE
+ * BE5000 dual-band Wi-Fi 7 "core routing module" (third party board)
+ *
+ *  - MT7987A   : 2/4x Cortex-A53, 1 GiB DDR4, 128 MiB SPI-NAND (NMBM layout)
+ *  - MT7991AV  : Wi-Fi 7 baseband on PCIe0 (mt76 / mt7996 driver family)
+ *  - MT7531AE  : 5 port GbE switch on gmac0 (2500base-x CPU port)
+ *  - gmac1     : MT7987 internal 2.5G PHY -> WAN
+ *  - USB3.0    : Type-A host port (Fibocom FM350-GL 5G module)
+ *
+ * Partition layout / NMBM parameters are reproduced 1:1 from the vendor
+ * device tree so the stock MTK U-Boot (BL2 + FIP) keeps working:
+ *
+ *   0x000000  BL2           1 MiB
+ *   0x100000  u-boot-env  512 KiB
+ *   0x180000  Factory       4 MiB
+ *   0x580000  FIP           2 MiB
+ *   0x780000  ubi         120 MiB   (volume "firmware" holds the FIT)
+ */
+
+/dts-v1/;
+#include "mt7987a.dtsi"
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
+#include <dt-bindings/phy/phy.h>
+
+/ {
+	model = "RY7987A-5K (MT7987A + MT7991AV)";
+	compatible = "mediatek,mt7987a-spim-snand-evb-usb3",
+		     "mediatek,mt7987a", "mediatek,mt7987";
+
+	chosen {
+		bootargs = "console=ttyS0,115200n1 earlycon=uart8250,mmio32,0x11000000 \
+			    pci=pcie_bus_perf ubi.block=0,firmware \
+			    root=/dev/fit0 rootwait";
+
+		rootdisk-spim-nand = <&ubi_rootfs>;
+	};
+
+	memory {
+		/* 1 GiB DDR4 - U-Boot fixes this up from the real DRAM size */
+		reg = <0 0x40000000 0 0x40000000>;
+	};
+
+	gpio-keys {
+		compatible = "gpio-keys";
+
+		reset {
+			label = "reset";
+			linux,code = <KEY_RESTART>;
+			gpios = <&pio 1 GPIO_ACTIVE_LOW>;
+			debounce-interval = <10>;
+		};
+
+		wps {
+			label = "wps";
+			linux,code = <KEY_WPS_BUTTON>;
+			gpios = <&pio 0 GPIO_ACTIVE_LOW>;
+			debounce-interval = <10>;
+		};
+	};
+
+	gpio-leds {
+		compatible = "gpio-leds";
+
+		led-2g {
+			label = "blue:wlan2g";
+			gpios = <&pio 43 GPIO_ACTIVE_LOW>;
+		};
+
+		led-5g {
+			label = "blue:wlan5g";
+			gpios = <&pio 44 GPIO_ACTIVE_LOW>;
+		};
+	};
+
+	/* pwm0 is shared between the fan, this power LED and the RGB LED */
+	pwm_led: pwm-led {
+		compatible = "pwm-leds";
+		pinctrl-names = "default";
+		pinctrl-0 = <&pwm_pins>;
+		status = "okay";
+
+		led {
+			label = "blue:pwr";
+			pwms = <&pwm 0 50000 0>;
+			max-brightness = <255>;
+			active-low;
+			linux,default-trigger = "default-on";
+		};
+	};
+
+	pwm_rgb: pwm-rgb {
+		pinctrl-names = "default";
+		pinctrl-0 = <&pwm_rgb_pins>;
+		status = "disabled";
+
+		multi-led {
+			color = <LED_COLOR_ID_RGB>;
+			function = LED_FUNCTION_INDICATOR;
+			max-brightness = <255>;
+
+			led-red {
+				pwms = <&pwm 0 50000>;
+				color = <LED_COLOR_ID_RED>;
+			};
+
+			led-green {
+				pwms = <&pwm 1 50000>;
+				color = <LED_COLOR_ID_GREEN>;
+			};
+
+			led-blue {
+				pwms = <&pwm 2 50000>;
+				color = <LED_COLOR_ID_BLUE>;
+			};
+		};
+	};
+};
+
+&afe {
+	pinctrl-names = "default";
+	pinctrl-0 = <&pcm_pins>;
+	status = "okay";
+};
+
+&fan {
+	pinctrl-names = "default";
+	pinctrl-0 = <&pwm_pins>;
+	pwms = <&pwm 0 50000 0>;
+	status = "disabled";
+};
+
+/* i2c0 would claim GPIO43/44 which are used as the WLAN LEDs below and
+ * the board has no I2C peripherals at all, so keep it disabled
+ */
+&i2c0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c0_pins>;
+	status = "disabled";
+};
+
+/* ------------------------------------------------------------------ */
+/* SPI-NAND + NMBM                                                     */
+/* ------------------------------------------------------------------ */
+&spi0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&spi0_flash_pins>;
+	status = "okay";
+
+	flash@0 {
+		compatible = "spi-nand";
+		reg = <0>;
+		spi-max-frequency = <52000000>;
+		spi-tx-bus-width = <4>;
+		spi-rx-bus-width = <4>;
+
+		/*
+		 * Same bad block table format the MTK bootloader (BL2/U-Boot)
+		 * uses, so the "firmware" UBI volume stays readable for it.
+		 */
+		mediatek,nmbm;
+		mediatek,bmt-max-ratio = <1>;
+		mediatek,bmt-max-reserved-blocks = <64>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "BL2";
+				reg = <0x000000 0x100000>;
+				read-only;
+			};
+
+			partition@100000 {
+				label = "u-boot-env";
+				reg = <0x100000 0x080000>;
+			};
+
+			partition@180000 {
+				label = "Factory";
+				reg = <0x180000 0x400000>;
+
+				nvmem-layout {
+					compatible = "fixed-layout";
+					#address-cells = <1>;
+					#size-cells = <1>;
+
+					/* Wi-Fi EEPROM (blank on this board, the
+					 * MT7991AV falls back to its efuse)
+					 */
+					eeprom_factory_0: eeprom@0 {
+						reg = <0x0 0x1e00>;
+					};
+				};
+			};
+
+			partition@580000 {
+				label = "FIP";
+				reg = <0x580000 0x200000>;
+			};
+
+			partition@780000 {
+				label = "ubi";
+				reg = <0x780000 0x7080000>;
+				compatible = "linux,ubi";
+
+				volumes {
+					ubi_rootfs: ubi-volume-fit {
+						volname = "firmware";
+					};
+				};
+			};
+		};
+	};
+};
+
+&spi1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&spic_pins>;
+	status = "okay";
+};
+
+/* ------------------------------------------------------------------ */
+/* PCIe0 -> MT7991AV (Wi-Fi 7)                                         */
+/* ------------------------------------------------------------------ */
+&pcie0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&pcie0_pins>;
+	/* Cold boot needs the module's WiFi reset pulse, otherwise the
+	 * MT7991AV PCIe endpoint never shows up.  Polarity follows the
+	 * vendor device tree (ACTIVE_HIGH), with MediaTek's deassert
+	 * settling delay on top.
+	 */
+	wifi-reset-gpios = <&pio 38 GPIO_ACTIVE_HIGH>;
+	wifi-reset-msleep = <100>;
+	wifi-deassert-msleep = <500>;
+	status = "okay";
+
+	pcie@0,0 {
+		reg = <0x0000 0 0 0 0>;
+
+		wifi@0,0 {
+			compatible = "mediatek,mt76";
+			reg = <0x0000 0 0 0 0>;
+			device_type = "pci";
+			nvmem-cells = <&eeprom_factory_0>;
+			nvmem-cell-names = "eeprom";
+		};
+	};
+};
+
+&pcie1 {
+	status = "disabled";
+};
+
+/* ------------------------------------------------------------------ */
+/* USB 3.0 (FM350-GL 5G module on the Type-A port)                     */
+/* ------------------------------------------------------------------ */
+&tphyu2port0 {
+	status = "okay";
+};
+
+&tphyu3port0 {
+	status = "okay";
+};
+
+&ssusb {
+	mediatek,u3p-dis-msk = <0x0>;
+	phys = <&tphyu2port0 PHY_TYPE_USB2>,
+	       <&tphyu3port0 PHY_TYPE_USB3>;
+	status = "okay";
+};
+
+/* ------------------------------------------------------------------ */
+/* Ethernet: gmac0 -> MT7531 (LAN), gmac1 -> internal 2.5G PHY (WAN)   */
+/* ------------------------------------------------------------------ */
+&gmac0 {
+	phy-mode = "2500base-x";
+	status = "okay";
+
+	fixed-link {
+		speed = <2500>;
+		full-duplex;
+		pause;
+	};
+};
+
+&gmac1 {
+	phy-mode = "internal";
+	phy-handle = <&phy15>;
+	status = "okay";
+};
+
+&mdio {
+	reset-gpios = <&pio 48 GPIO_ACTIVE_LOW>;
+	reset-delay-us = <10000>;
+
+	phy12: phy@12 {
+		compatible = "ethernet-phy-id03a2.a411";
+		reg = <12>;
+		reset-gpios = <&pio 49 GPIO_ACTIVE_LOW>;
+		reset-assert-us = <10000>;
+		reset-deassert-us = <10000>;
+		phy-mode = "2500base-x";
+		full-duplex;
+		pause;
+	};
+
+	/* built-in 2.5G Ethernet PHY of the MT7987A */
+	phy15: phy@15 {
+		pinctrl-names = "i2p5gbe-led";
+		pinctrl-0 = <&i2p5gbe_led0_pins>;
+		compatible = "ethernet-phy-ieee802.3-c45";
+		reg = <15>;
+		phy-mode = "internal";
+	};
+
+	switch@31 {
+		compatible = "mediatek,mt7531";
+		reg = <31>;
+		reset-gpios = <&pio 42 GPIO_ACTIVE_HIGH>;
+		status = "okay";
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+				label = "lan0";
+			};
+
+			port@1 {
+				reg = <1>;
+				label = "lan1";
+			};
+
+			port@2 {
+				reg = <2>;
+				label = "lan2";
+			};
+
+			port@3 {
+				reg = <3>;
+				label = "lan3";
+			};
+
+			port@4 {
+				reg = <4>;
+				label = "lan4";
+			};
+
+			port@6 {
+				reg = <6>;
+				label = "cpu";
+				ethernet = <&gmac0>;
+				phy-mode = "2500base-x";
+
+				fixed-link {
+					speed = <2500>;
+					full-duplex;
+					pause;
+				};
+			};
+		};
+	};
+};
+
+&uart0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart0_pins>;
+	status = "okay";
+};
+
+&pwm {
+	status = "okay";
+};

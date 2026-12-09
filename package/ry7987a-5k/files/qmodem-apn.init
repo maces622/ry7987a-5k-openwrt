@@ -1,0 +1,69 @@
+#!/bin/sh /etc/rc.common
+#
+# QModem creates the per-modem uci section asynchronously while it scans the
+# USB bus (roughly 10-20 s after boot), so the APN can only be filled in once
+# that section exists.
+#
+# Important: modem_dial.sh reads the whole section into memory when it starts
+# and never re-reads uci.  Writing the APN afterwards is therefore not enough:
+# the dial keeps retrying with the empty APN it cached at startup, floods the
+# log with "at port response unexpected" and the RNDIS interface never gets an
+# IP address.  So whenever we change something here we also restart
+# qmodem_network, which makes the dial pick the new configuration up.
+#
+START=99
+
+DEFAULT_APN="3gnet"
+
+# Returns 0 when at least one modem section was changed, 1 otherwise.
+apply_default_apn() {
+	local s changed=1
+
+	for s in $(uci show qmodem 2>/dev/null | sed -n 's/^qmodem\.\([0-9A-Za-z_.-]*\)=modem-device$/\1/p'); do
+		[ -n "$(uci -q get qmodem.$s.apn)" ] && continue
+		uci -q set qmodem.$s.apn="$DEFAULT_APN"
+		logger -t qmodem-apn "default APN '$DEFAULT_APN' applied to $s"
+		changed=0
+	done
+
+	[ "$changed" = 0 ] && uci -q commit qmodem
+
+	return "$changed"
+}
+
+# The dial caches its configuration, so it has to be restarted to see the APN.
+redial() {
+	[ -x /etc/init.d/qmodem_network ] || return 0
+	logger -t qmodem-apn "restarting qmodem_network so the dial picks up the new APN"
+	/etc/init.d/qmodem_network restart >/dev/null 2>&1
+}
+
+start() {
+	(
+		local i=0
+
+		# Poll quickly at first: the modem section usually shows up
+		# 10-20 s after boot and QModem starts dialing at about the same
+		# time, so this keeps the race window short.
+		while [ "$i" -lt 12 ]; do
+			sleep 5
+			if apply_default_apn; then
+				redial
+				break
+			fi
+			i=$((i + 1))
+		done
+
+		# Keep watching for a modem that is plugged in later on.
+		i=0
+		while [ "$i" -lt 8 ]; do
+			sleep 15
+			apply_default_apn && redial
+			i=$((i + 1))
+		done
+	) >/dev/null 2>&1 &
+}
+
+stop() {
+	:
+}

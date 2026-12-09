@@ -1,0 +1,18 @@
+#!/bin/sh
+#
+# RY7987A-5K first boot defaults
+#
+
+# QModem owns the modem AT ports through its own at-daemon.  ModemManager is
+# still installed (so that a PCIe/MBIM modem can be driven by it later on) but
+# must not be started at boot, otherwise both daemons fight over ttyUSB*.
+if [ -x /etc/init.d/modemmanager ]; then
+	/etc/init.d/modemmanager disable 2>/dev/null
+fi
+
+# Make sure the QModem services are enabled
+for svc in qmodem_init qmodem_network; do
+	[ -x /etc/init.d/$svc ] && /etc/init.d/$svc enable 2>/dev/null
+done
+
+exit 0

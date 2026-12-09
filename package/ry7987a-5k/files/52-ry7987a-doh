@@ -1,0 +1,31 @@
+#!/bin/sh
+#
+# Point https-dns-proxy at DoH resolvers that are actually reachable from
+# mainland China.
+#
+# The upstream default (cloudflare-dns.com + dns.google) is blocked here, so
+# enabling the package with its stock configuration takes the whole LAN's DNS
+# down.  AliDNS and DNSPod are used instead.
+#
+# force_dns is turned OFF on purpose: this board is often used as the "main
+# router" of a bypass-router (旁路由) setup, where the bypass router serves its
+# own fake-ip DNS.  Forcing every LAN client onto this box's DNS would hijack
+# those queries and break the bypass router's domain based routing.
+#
+[ -x /etc/init.d/https-dns-proxy ] || exit 0
+
+set_resolver() {
+	local idx="$1" url="$2" bootstrap="$3" port="$4"
+	uci -q set "https-dns-proxy.@https-dns-proxy[$idx].resolver_url=$url"
+	uci -q set "https-dns-proxy.@https-dns-proxy[$idx].bootstrap_dns=$bootstrap"
+	uci -q set "https-dns-proxy.@https-dns-proxy[$idx].listen_port=$port"
+}
+
+set_resolver 0 'https://dns.alidns.com/dns-query' '223.5.5.5,223.6.6.6' 5053
+set_resolver 1 'https://doh.pub/dns-query'        '119.29.29.29,1.12.12.12' 5054
+
+uci -q set https-dns-proxy.config.force_dns='0'
+uci -q commit https-dns-proxy
+
+/etc/init.d/https-dns-proxy enable
+exit 0

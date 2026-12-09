@@ -1,0 +1,22 @@
+#!/bin/sh /etc/rc.common
+#
+# Disable the MT7531AE Ethernet port LEDs (LAN0..LAN4 panel row).
+# MT7531 GPHY LED Basic Control Register: MMD devad 31, reg 0x21
+#   default 0x000b -> write 0x0008 to turn all Ethernet LED outputs off.
+# Requires the "phytool" package (MDIO access on lan0/0).
+#
+START=99
+
+start() {
+	sleep 3
+	if command -v phytool >/dev/null 2>&1; then
+		phytool write lan0/0:31/0x21 0x0008 >/dev/null 2>&1
+		logger -t disable-port-leds "MT7531 Ethernet port LEDs disabled (0x21=0x0008)"
+	else
+		logger -t disable-port-leds "phytool not found, port LEDs left enabled"
+	fi
+}
+
+stop() {
+	:
+}

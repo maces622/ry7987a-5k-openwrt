@@ -1,0 +1,13 @@
+                    GNU GENERAL PUBLIC LICENSE
+                       Version 2, June 1991
+
+ Copyright (C) 1989, 1991 Free Software Foundation, Inc.,
+ 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
+ Everyone is permitted to copy and distribute verbatim copies
+ of this license document, but changing it is not allowed.
+
+本仓库中的设备树、内核补丁、板级软件包均派生自 OpenWrt 项目
+(https://openwrt.org) 与 MediaTek 公开的 mtk-openwrt-feeds
+(https://github.com/mediatek/mtk-openwrt-feeds)，遵循 GPL-2.0 发布。
+
+完整许可证文本见 https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt

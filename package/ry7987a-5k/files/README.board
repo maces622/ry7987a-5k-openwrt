@@ -1,0 +1,83 @@
+RY7987A-5K  (MediaTek MT7987A + MT7991AV Wi-Fi 7)  OpenWrt 固件说明
+==================================================================
+
+一、硬件
+  CPU     : MT7987A  (ARM Cortex-A53)
+  RAM     : 1 GiB DDR4
+  Flash   : 128 MiB SPI-NAND (NMBM)
+  Wi-Fi   : MT7991AV + MT7976CN  (Wi-Fi 7 / 802.11be, 2.4G + 5G, BE5000)
+  Switch  : MT7531AE  -> lan0..lan4 (千兆)
+  WAN     : MT7987A 内置 2.5G PHY  -> eth1
+  USB     : USB 3.0 Type-A (xhci), 可接 Fibocom FM350-GL 5G 模块
+  串口    : ttyS0 @ 115200 8N1
+
+二、分区 (不要动 BL2 / u-boot-env / Factory / FIP)
+  0x000000  BL2           1 MiB     <-- 引导，绝对不要覆盖
+  0x100000  u-boot-env  512 KiB
+  0x180000  Factory       4 MiB     <-- 本板为空白(0xFF)，Wi-Fi 走芯片 efuse
+  0x580000  FIP           2 MiB     <-- U-Boot，绝对不要覆盖
+  0x780000  ubi         120 MiB     <-- 整个系统都在这里
+                                        (ubi 卷 "firmware" 里放一个 FIT)
+
+三、升级 / 刷机 (三种方式)
+
+方式 A: U-Boot TFTP  (推荐，和原厂一样)
+  1. PC 设 IP 10.10.18.100 / 255.255.255.0，装 tftp 服务器，
+     把 factory.itb 放进 tftp 根目录，关掉防火墙
+  2. 网线接板子 LAN 口，串口 115200 连上，上电
+  3. 出现菜单后按 2 (Upgrade firmware)
+  4. 文件名输入 factory.itb，回车，等待写完自动重启
+
+方式 B: U-Boot Web 恢复模式
+  1. 上电时在菜单里按 8 (Start Web failsafe)
+  2. 浏览器打开 http://192.168.1.1 ，上传 factory.itb
+
+方式 C: 已经在跑 OpenWrt 时
+  scp sysupgrade.itb root@192.168.1.1:/tmp/ && sysupgrade -n /tmp/sysupgrade.itb
+
+  * factory.itb    = 给 U-Boot 用的 FIT (没有 OpenWrt 元数据尾巴)
+  * sysupgrade.itb = 给 OpenWrt 内 sysupgrade 用的 FIT
+
+四、烧坏了怎么办
+  BL2 / FIP 没动过，所以永远可以从 U-Boot 菜单重新刷。
+  如果连 U-Boot 都不见了，那就得用 MTK 的下载工具 + 串口救砖(极少发生)。
+
+五、首次进系统
+  LAN: http://192.168.1.1   root / 无密码 (第一次登录请自己设一个)
+  Wi-Fi 默认关闭，进 LuCI -> 网络 -> 无线 打开并设密码。
+
+六、5G 模块 (Fibocom FM350-GL, MTK T700)
+  USB 接法 (RNDIS + 串口):
+     - option 驱动会生成 ttyUSB0..ttyUSB5 (AT 口一般是 ttyUSB3)
+     - 用 QModem 管理: LuCI 菜单 "QModem"
+     - 也可以用 AT 命令手动拨号:
+         picocom /dev/ttyUSB3
+         AT+GTUSBMODE?        # 40 或 41
+         AT+SIMTYPE?          # 如果是 eSIM 模式，先 AT+GTDUALSIM=0
+         AT+CGDCONT=1,"IP","<你的APN>"
+         AT+CGACT=1,1
+         AT+CGPADDR=1         # 拿到 IP
+         AT+CGCONTRDP=1       # 拿到 DNS / 网关 / MTU
+       RNDIS 口通常不开 DHCP，需要按上面的 IP 手工配静态地址
+       (或者直接让 QModem 帮你配)。
+  PCIe 接法 (M.2 走 PCIe, MBIM):
+     - mtk_t7xx 驱动会生成 wwan0 / wwan0at0 / wwan0mbim0
+     - 这时用 ModemManager:
+         /etc/init.d/modemmanager enable && /etc/init.d/modemmanager start
+         mmcli -L ; mmcli -m 0
+       (默认把 modemmanager 关掉了，因为 QModem 和它抢串口)
+
+七、Wi-Fi 说明
+  MT7991AV 由 mt76 的 mt7996 驱动支持 (Wi-Fi 7 / 802.11be, EAPOL-4 /
+  MLO 等能力取决于 mt76 版本)。本固件已包含 mt7990 / mt7992 / mt7996
+  三套固件，开机会自动匹配芯片。
+  板子的 Factory 分区是空的，驱动会自动回退到芯片内部 efuse；
+  如果 dmesg 里看到 "eeprom load fail, use default bin"，属于正常回退。
+  检查:
+      dmesg | grep -iE "mt7996|mt76"
+      iw dev ; iw phy
+      lspci -nn            <-- 这个命令在厂商内核下可能卡死总线，慎用
+
+八、已知限制
+  - lan4 对应的 MT7531 port4 在某些底板上没有引出，链路不亮是正常的
+  - Factory 分区空白所以没有出厂 MAC，系统会自己生成

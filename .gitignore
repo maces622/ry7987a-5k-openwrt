@@ -1,0 +1,9 @@
+# 编译产物
+*.itb
+*.bin
+firmware/*.itb
+
+# 编辑器
+*.swp
+*~
+.DS_Store
