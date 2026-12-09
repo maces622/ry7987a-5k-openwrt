@@ -174,6 +174,84 @@ uci set https-dns-proxy.@https-dns-proxy[1].resolver_url='https://doh.pub/dns-qu
 uci commit https-dns-proxy && /etc/init.d/https-dns-proxy restart
 ```
 
+### C8. 打开墙外网站"起速慢"，要等 5 秒左右
+
+**症状**：通过旁路由访问被墙的网站，点开要愣 5 秒才开始加载；但访问国内网站很快。
+
+**定位方法**（在客户端上跑）：
+
+```sh
+# ① 拆解耗时，看慢在哪一阶段
+curl -x http://<旁路由IP>:7890 -4 -s -o /dev/null \
+     -w "DNS %{time_namelookup}s | TCP %{time_connect}s | TLS %{time_appconnect}s | 首字节 %{time_starttransfer}s\n" \
+     https://github.com
+
+# ② 关键对照：直接连 IP（跳过域名解析）
+curl -x http://<旁路由IP>:7890 -4 -k -s -o /dev/null \
+     -w "TLS %{time_appconnect}s\n" https://1.1.1.1/
+```
+
+实测数据（这是本项目的真实案例）：
+
+| 目标 | 走代理 TLS 耗时 |
+|---|---|
+| `https://github.com`（域名） | **5.42s** ❌ |
+| `https://www.cloudflare.com`（域名） | **5.31s** ❌ |
+| `https://1.1.1.1/`（IP） | **0.29s** ✅ |
+| `https://www.qq.com`（国内，命中直连规则） | 0.23s ✅ |
+| `https://www.apple.com`（命中 domain 规则） | 0.16s ✅ |
+
+**TCP 到本地代理 0.002s，DNS 0.00001s —— 慢的只可能是代理送出站之前的域名解析。**
+
+**原因**：代理配置里
+
+```yaml
+dns:
+  nameserver: [223.5.5.5]            # 快
+  fallback: [tls://8.8.8.8:853, ...] # 被墙，每个查询等 5 秒超时
+  fallback-filter:
+    geoip: true                       # 非中国 IP 就去问 fallback
+```
+
+`fallback-filter.geoip: true` 会让每个解析到非中国 IP 的域名都去问 fallback 组，
+而 fallback 里放的是 `8.8.8.8:853` / `dns.google` 这类在国内被墙的服务器 ——
+**每次都要等满 5 秒 DNS 超时**才回退。
+
+> **5 秒是 DNS 超时的经典数值**。三次测量如果是 5.29 / 5.31 / 5.31 这种极其稳定的值，
+> 基本可以确定是超时而不是网络抖动。
+
+**验证是不是这个原因**：改用 `curl -x proxy https://1.1.1.1/`（IP 直连，不需要解析）。
+如果 IP 快、域名慢，就是它。
+
+**解决**：
+
+```yaml
+dns:
+  fallback: []                 # 不要放被墙的 DNS
+  fallback-filter:
+    geoip: false               # ★ 关掉（或整个删掉 fallback-filter）
+  # 需要干净解析的域名单独指定
+  nameserver-policy:
+    "geosite:geolocation-!cn":
+      - https://dns.alidns.com/dns-query
+      - https://doh.pub/dns-query
+```
+
+**修复效果**（同一台设备、同一个节点）：
+
+| 域名 | 修复前 | 修复后 |
+|---|---|---|
+| github.com | 5.42s | **0.89s** |
+| cloudflare.com | 5.31s | **0.88s** |
+| google.com | 6.08s | **0.37s** |
+| youtube.com | 5.38s | **0.32s** |
+
+**代价**：`fallback-filter` 原本是防 DNS 污染的（国内 DNS 对某些域名返回假 IP，
+用境外 DNS 纠正）。关掉后这个纠正没了 —— 但在 **fake-ip + 隧道**模式下通常没事，
+因为代理走隧道时发的是**域名**、由出口节点自己解析，本地 DNS 只用于规则匹配。
+
+真正会踩坑的场景：某个被污染的域名恰好被规则判成 **DIRECT（直连）**，才会连到假 IP。
+
 ### C7. 旁路由的 fake-ip 不生效
 
 **原因**：`https-dns-proxy` 的 `force_dns='1'` 劫持了局域网所有 53 端口流量
